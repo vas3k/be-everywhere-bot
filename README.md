@@ -118,17 +118,19 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 
 - Read + publish; 280 characters, up to 4 attachments. Mixed media allowed by the bot; unsupported combinations may fail remotely.
 - Skip retweets, quote tweets, `RT @…`, and any text beginning with `@` after whitespace.
+- HTTP 402 pauses X publishing across projects until the next sync cycle. Other networks continue.
+- HTTP 403 on upload or publication pauses that thread for that destination, including after restarts. Review pending posts before reauthorizing the same X account and label, which resumes those deliveries from saved progress.
 
 **Portal:** [developer.x.com](https://developer.x.com/en/portal/dashboard)
 
-**What you need:** Bearer Token + your `@handle`
+**What you need:** OAuth 2.0 user access token with write permission for publishing. App-only bearer tokens support reading only.
 
 **Steps:**
 
 1. Sign in at the [X Developer Portal](https://developer.x.com/en/portal/dashboard).
 2. Create a **Project** and an **App** (or open an existing app).
 3. Open the app → **Keys and tokens** tab.
-4. Under **Bearer Token**, click **Generate** or **Regenerate** and copy the token.
+4. For publishing, obtain an OAuth 2.0 user access token for the intended account. For read-only access, copy the app-only bearer token and configure the connection as `source_only`.
 5. Note your X username without `@` (e.g. `vas3k`).
 6. Run `uv run python main.py --auth=twitter --label=main` and paste the token and username when prompted.
 
@@ -141,8 +143,8 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 **Sync rules:**
 
 - Join a thread into one album when its media fits and its text fits one message. Text over the caption limit stays together in a separate message after the album.
-- Read + publish; 4,096 characters for text, 1,024 for captions; up to 4 mixed photo/video attachments per outbound.
-- Join album members by album ID; ordinary original messages remain separate conversations. Skip replies and forwarded messages.
+- Read + publish; 4,096 characters for text, 1,024 for captions; up to 10 mixed photo/video attachments per album.
+- Treat each album ID as one post and group its attachments up to the destination limit (e.g. 10 photos become 4 + 4 + 2 on Mastodon and Bluesky). Keep standalone messages separate. Skip replies and forwarded messages.
 - Read incoming channel updates only; no full-history backfill. Extract photos, videos, and animations; skip messages with neither text nor supported media.
 
 **Portals:** [@BotFather](https://t.me/BotFather) · [Telegram Bot API docs](https://core.telegram.org/bots)
@@ -190,9 +192,9 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 
 **Sync rules:**
 
-- Read + publish; 500 characters, up to 20 attachments; separate photos and videos.
+- Read + publish; 500 characters, up to 20 photos and videos in one carousel, in source order.
 - Skip reposts, quotes, and text beginning with `@` after whitespace. Replies are eligible only as continuations of a complete own thread; missing or unverified reply metadata blocks sync, including saved deliveries.
-- Publish media via externally fetchable URLs; omit `tgfile:` attachments. Current validation accepts HTTP/HTTPS without checking public reachability.
+- Publish media via externally fetchable URLs. For private attachments only, send the text if available. Keep incomplete carousels or media-only posts without public URLs pending.
 
 **Portal:** [developers.facebook.com](https://developers.facebook.com/apps/)
 
@@ -215,7 +217,7 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 
 **Sync rules:**
 
-- Read + publish; 300 characters; up to 4 photos or 1 video per post. Separate photos and videos; oversized images fail without resizing.
+- Read + publish; 300 characters; up to 4 photos or 1 video per post. Separate photos and videos. Re-encode photos and link previews over 1,000,000 bytes as JPEG, resizing as needed.
 - Skip reposts, recognized quote embeds, and text beginning with `@` after whitespace; quote detection is not exhaustive.
 
 **Portal:** Bluesky app → **Settings** → **Privacy and security** → **App passwords**
@@ -256,7 +258,7 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 **Sync rules:**
 
 - Source only: feed posts, carousels, videos/reels, and available stories; no publishing to Instagram.
-- Group consecutive stories with gaps ≤20 minutes; retain only the first nonempty caption per merged story batch.
+- Group consecutive stories with gaps ≤20 minutes; keep the first nonempty caption and pack slides into destination-sized albums.
 - Story availability and expiring media URLs limit delayed delivery/backfill.
 
 **Portal:** [developers.facebook.com](https://developers.facebook.com/apps/)
@@ -296,7 +298,7 @@ If the bot is stopped for more than 60 days the token expires anyway. You will s
 **Sync rules:**
 
 - Publish; reading requires suitable API permissions. Initial posts: 3,000 characters, up to 20 images; omit videos.
-- Publish continuations as comments; omit their images.
+- Publish continuations as comments with uploaded images. If LinkedIn rejects the attachments, keep the delivery pending.
 
 **Portal:** [linkedin.com/developers](https://www.linkedin.com/developers/apps)
 

@@ -119,4 +119,5 @@ sync_batches = Table(
     Column("outbounds", JSON, nullable=False),
     Column("dest_ids", JSON, nullable=False),
     Column("reply_ref", String),
+    Column("publish_forbidden", Boolean, nullable=False, server_default="0"),
 )

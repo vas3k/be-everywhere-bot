@@ -17,6 +17,7 @@ class Delivery:
     outbounds: list[OutboundPost]
     dest_ids: list[str]
     reply_ref: str | None
+    publish_forbidden: bool = False
 
 
 def load_deliveries(engine: Engine, source_account_id: int) -> list[Delivery]:

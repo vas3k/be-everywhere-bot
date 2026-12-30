@@ -6,7 +6,6 @@ import respx
 
 from apis.mastodon import (
     _extract_media,
-    _media_content_type,
     _media_filename,
     _normalize_thread_roots,
     _status_to_post,
@@ -16,16 +15,7 @@ from apis.mastodon import (
 from apis.types import MediaItem, OutboundPost, Post
 from config import NETWORK_MASTODON
 from db.accounts import create_account, set_credentials
-from utils.media import is_photo, is_video, partition_photos_and_videos
-
-
-def _items(*types: str) -> tuple[list[MediaItem], list[bytes]]:
-    media = [
-        MediaItem(url=f"https://example.com/{i}", media_type=kind)
-        for i, kind in enumerate(types)
-    ]
-    raw = [f"{kind}-{i}".encode() for i, kind in enumerate(types)]
-    return media, raw
+from apis.helpers import media_content_type
 
 
 def test_strip_html():
@@ -101,44 +91,10 @@ def test_normalize_thread_roots(post_factory, utc_now):
     assert normalized[1].is_thread_root is False
 
 
-def test_partition_photos_only():
-    media, raw = _items("photo", "photo", "photo")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert len(photos) == 3
-    assert videos == []
-
-
-def test_partition_caps_photos_at_four():
-    media, raw = _items("photo", "photo", "photo", "photo", "photo")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert len(photos) == 4
-    assert videos == []
-
-
-def test_partition_video_only():
-    media, raw = _items("video", "video")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert photos == []
-    assert len(videos) == 1
-
-
-def test_partition_mixed_keeps_both_lists_separate():
-    media, raw = _items("photo", "photo", "video")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert len(photos) == 2
-    assert len(videos) == 1
-
-
-def test_is_photo_and_video_helpers():
-    assert is_photo(MediaItem(url="x", media_type="photo"))
-    assert is_video(MediaItem(url="x", media_type="video"))
-    assert is_video(MediaItem(url="x", media_type="animated_gif"))
-
-
 def test_media_filename_and_content_type():
     assert _media_filename(MediaItem(url="x", media_type="photo"), 0) == "photo0.jpg"
-    assert _media_content_type(MediaItem(url="x", media_type="photo")) == "image/jpeg"
-    assert _media_content_type(MediaItem(url="x", media_type="video")) == "video/mp4"
+    assert media_content_type(MediaItem(url="x", media_type="photo"), b"jpeg") == "image/jpeg"
+    assert media_content_type(MediaItem(url="x", media_type="video"), b"mp4") == "video/mp4"
 
 
 @respx.mock

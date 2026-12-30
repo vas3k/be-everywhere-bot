@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from io import BytesIO
 from typing import Any
 
 import httpx
+from PIL import Image, ImageOps
 from sqlalchemy.engine import Engine
 
 from utils.http_utils import format_api_error, parse_error_detail
+from apis.helpers import media_content_type
 from apis.types import MediaItem, OutboundPost, Post, PublishResult
 from utils.media import ensure_not_mixed, partition_photos_and_videos
 from utils.posts import sort_chronologically
@@ -293,25 +296,36 @@ def _parse_reply_ref(reply_ref: str) -> tuple[str, str]:
 
 
 
-def _media_content_type(item: MediaItem) -> str:
-    if item.media_type == "photo":
-        return "image/jpeg"
-    return "video/mp4"
-
-
 async def _upload_blob(
     session: BlueskySession,
     raw: bytes,
     item: MediaItem,
 ) -> dict[str, Any]:
     if item.media_type == "photo" and len(raw) > IMAGE_MAX_BYTES:
-        raise RuntimeError(
-            f"Bluesky image too large ({len(raw)} bytes, max {IMAGE_MAX_BYTES})"
-        )
+        with Image.open(BytesIO(raw)) as original:
+            original.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(original)
+            if image.has_transparency_data:
+                rgba = image.convert("RGBA")
+                image = Image.new("RGB", rgba.size, "white")
+                image.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                image = image.convert("RGB")
+
+        while True:
+            with BytesIO() as encoded:
+                image.save(encoded, format="JPEG", quality=88, optimize=True)
+                raw = encoded.getvalue()
+            if len(raw) <= IMAGE_MAX_BYTES:
+                break
+            scale = 0.95 * (IMAGE_MAX_BYTES / len(raw)) ** 0.5
+            size = (max(1, int(image.width * scale)), max(1, int(image.height * scale)))
+            image = image.resize(size, Image.Resampling.LANCZOS)
+
     result = await session.post_bytes(
         "com.atproto.repo.uploadBlob",
         raw,
-        "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else _media_content_type(item),
+        media_content_type(item, raw),
     )
     blob = result.get("blob")
     if not blob:
@@ -351,9 +365,7 @@ async def _build_embed(
     if not media:
         return None
 
-    photos, videos = partition_photos_and_videos(
-        media, media_bytes, max_photos=4, max_videos=1, log_id=log_id
-    )
+    photos, videos = partition_photos_and_videos(media, media_bytes, log_id=log_id)
     ensure_not_mixed(photos, videos, network="Bluesky")
 
     if len(photos) == 1 and not videos and photos[0][0].link_url:
@@ -548,7 +560,7 @@ async def publish_outbound(
     if facets:
         record["facets"] = facets
 
-    if media and bytes_list:
+    if media:
         embed = await _build_embed(
             session, media, bytes_list, log_id=log_id
         )

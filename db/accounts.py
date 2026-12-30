@@ -150,6 +150,14 @@ def save_account(
         sync_role = existing.sync_role if existing else ("source_only" if network in SOURCE_ONLY_NETWORKS else "source_and_destination")
     with engine.begin() as connection:
         validate_account_role(connection, network, project_id, remote_id, sync_role, credentials)
+        if network == NETWORK_TWITTER and existing and existing.remote_id != remote_id:
+            pending = connection.scalar(select(sync_batches.c.conversation_id).where(or_(
+                sync_batches.c.source_account_id == existing.id,
+                sync_batches.c.dest_account_id == existing.id,
+            )).limit(1))
+            if pending is not None:
+                raise ValueError("This X account has pending deliveries. Use a different label for another account.")
+
         statement = sqlite_insert(accounts).values(
             project_id=project_id, network=network, label=label, remote_id=remote_id, sync_role=sync_role,
             created_at=datetime.now(timezone.utc),
@@ -158,6 +166,11 @@ def save_account(
             index_elements=["project_id", "network", "label"], set_={"remote_id": remote_id, "sync_role": sync_role},
         ).returning(accounts.c.id)).scalar_one()
         write_credentials(connection, account_id, credentials)
+        if network == NETWORK_TWITTER and existing and existing.remote_id == remote_id:
+            connection.execute(update(sync_batches).where(
+                sync_batches.c.dest_account_id == account_id,
+                sync_batches.c.publish_forbidden.is_(True),
+            ).values(publish_forbidden=False))
     return get_account(engine, account_id)
 
 

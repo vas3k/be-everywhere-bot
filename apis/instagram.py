@@ -19,6 +19,7 @@ from utils.meta_tokens import (
 )
 from apis.types import MediaItem, OutboundPost, Post, PublishResult
 from utils.posts import sort_chronologically
+from utils.thread_processor import build_outbound_posts
 from config import INSTAGRAM_APP, NETWORK_INSTAGRAM, POST_MIN_AGE_MINUTES, NetworkLimits
 from db.accounts import (
     Account,
@@ -176,25 +177,16 @@ def is_story_batch(batch: list[Post]) -> bool:
 
 
 def build_outbounds(batch: list[Post], limits: NetworkLimits) -> list[OutboundPost]:
-    from utils.thread_processor import build_outbound_posts
-
     if is_story_batch(batch):
         return build_story_outbounds(batch, limits)
     return build_outbound_posts(batch, limits)
 
 
 def build_story_outbounds(batch: list[Post], limits: NetworkLimits) -> list[OutboundPost]:
-    from utils.thread_processor import build_outbound_posts
-
     ordered = sort_chronologically(batch)
-    if not ordered:
-        return []
-    if limits.max_media_group == 1:
-        return [outbound for post in ordered for outbound in build_outbound_posts([post], limits)]
-
     caption = next((post.text for post in ordered if post.text.strip()), "")
     slides = [replace(post, text=caption if index == 0 else "") for index, post in enumerate(ordered)]
-    return build_outbound_posts(slides, limits)
+    return build_outbound_posts(slides, limits, album=True)
 
 
 def _require_creds(engine: Engine, account_id: int) -> dict[str, str]:

@@ -18,7 +18,6 @@ from config import (
     NETWORK_LIMITS,
     NETWORK_LINKEDIN,
     NETWORK_MASTODON,
-    NETWORK_THREADS,
 )
 
 
@@ -108,7 +107,7 @@ async def test_build_embed_rejects_mixed_photo_video(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_build_embed_caps_images_at_four(monkeypatch):
+async def test_build_embed_rejects_oversized_group_before_upload(monkeypatch):
     uploaded: list[str] = []
 
     async def fake_upload(_session, _raw, item):
@@ -118,18 +117,15 @@ async def test_build_embed_caps_images_at_four(monkeypatch):
     monkeypatch.setattr("apis.bluesky._upload_blob", fake_upload)
 
     media = [MediaItem(url=f"https://cdn/{i}.jpg", media_type="photo") for i in range(6)]
-    embed = await _build_embed(None, media, [b"x"] * 6, log_id="1")
-
-    assert embed["$type"] == "app.bsky.embed.images"
-    assert len(embed["images"]) == 4
-    assert len(uploaded) == 4
+    with pytest.raises(RuntimeError, match="exceeds attachment limits"):
+        await _build_embed(None, media, [b"x"] * 6, log_id="1")
+    assert uploaded == []
 
 
 def test_networks_that_disallow_mixed_media():
     disallow = {
         NETWORK_BLUESKY,
         NETWORK_MASTODON,
-        NETWORK_THREADS,
         NETWORK_LINKEDIN,
     }
     for network, limits in NETWORK_LIMITS.items():

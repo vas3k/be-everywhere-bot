@@ -92,7 +92,7 @@ def split_text(text: str, max_len: int) -> list[str]:
 
 
 def build_outbound_posts(
-    posts: list[Post], limits: NetworkLimits | None = None,
+    posts: list[Post], limits: NetworkLimits | None = None, *, album: bool = False,
 ) -> list[OutboundPost]:
     if not posts:
         return []
@@ -117,9 +117,11 @@ def build_outbound_posts(
         and (limits.allows_mixed_media or not mixed_media)
         and (limits.max_videos_per_post is None or video_count <= limits.max_videos_per_post)
     )
-    batches = [combined] if can_combine else [
-        OutboundPost(post.text.strip(), list(post.media), [post.id]) for post in ordered
-    ]
+    # Album slides belong to one post even when the destination needs several groups.
+    if album or can_combine:
+        batches = [combined]
+    else:
+        batches = [OutboundPost(post.text.strip(), post.media, [post.id]) for post in ordered]
 
     outbounds = []
     for batch in batches:

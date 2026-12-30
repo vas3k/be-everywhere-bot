@@ -70,12 +70,12 @@ def test_build_outbound_posts_splits_long_text(post_factory):
 
 
 def test_build_outbound_posts_chunks_media_with_caption(post_factory, photo):
-    media = [photo] * 5
+    media = [photo] * 11
     post = post_factory("1", text="Caption", media=media)
     out = build_outbound_posts([post], TELEGRAM_LIMITS)
     assert len(out) == 2
     assert out[0].text == "Caption"
-    assert len(out[0].media) == 4
+    assert len(out[0].media) == 10
     assert len(out[1].media) == 1
     assert out[1].text == ""
 
@@ -122,7 +122,7 @@ def test_build_outbound_posts_merges_text_only_thread(post_factory, utc_now):
 def test_build_outbound_posts_preserves_messages_when_media_exceeds_limit(
     post_factory, utc_now, photo
 ):
-    first = post_factory("1", text="photos", created_at=utc_now, media=[photo] * 4)
+    first = post_factory("1", text="photos", created_at=utc_now, media=[photo] * 10)
     second = post_factory(
         "2",
         text="more",
@@ -132,7 +132,7 @@ def test_build_outbound_posts_preserves_messages_when_media_exceeds_limit(
     )
     out = build_outbound_posts([first, second], TELEGRAM_LIMITS)
     assert len(out) == 2
-    assert len(out[0].media) == 4
+    assert len(out[0].media) == 10
     assert out[0].text == "photos"
     assert out[1].text == "more"
     assert len(out[1].media) == 1
@@ -204,7 +204,7 @@ def test_build_outbound_posts_keeps_mixed_media(post_factory, photo, network):
 
 
 def test_get_network_limits_known_network():
-    assert get_network_limits(NETWORK_TELEGRAM).max_media_group == 4
+    assert get_network_limits(NETWORK_TELEGRAM).max_media_group == 10
 
 
 def test_get_network_limits_unknown_network():

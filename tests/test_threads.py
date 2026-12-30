@@ -8,7 +8,6 @@ from apis.threads import (
     _create_container,
     _extract_media,
     _item_to_post,
-    _partition_public_media,
     _skip_reason,
     _strip_trailing_links,
     _threads_media_type,
@@ -67,29 +66,10 @@ def test_item_to_post_reply_thread():
     assert post.is_thread_root is False
 
 
-def test_partition_public_media_splits_types():
-    media = [
-        MediaItem(url="https://cdn/a.jpg", media_type="photo"),
-        MediaItem(url="https://cdn/b.mp4", media_type="video"),
-    ]
-    photos, videos = _partition_public_media(media)
-    assert len(photos) == 1
-    assert len(videos) == 1
-
-
 @pytest.mark.asyncio
-async def test_create_container_rejects_mixed_photo_video():
-    media = [
-        MediaItem(url="https://cdn/a.jpg", media_type="photo"),
-        MediaItem(url="https://cdn/b.mp4", media_type="video"),
-    ]
-    with pytest.raises(RuntimeError, match="mixed photos and videos"):
-        await _create_container("token", "123", text="", media=media)
-
-
-@pytest.mark.asyncio
+@pytest.mark.parametrize("second_type", ["photo", "video"])
 @respx.mock
-async def test_create_container_carousel_waits_for_children():
+async def test_create_container_carousel_waits_for_children(second_type):
     user_id = "123"
     post_n = {"n": 0}
 
@@ -109,11 +89,15 @@ async def test_create_container_carousel_waits_for_children():
 
     media = [
         MediaItem(url="https://cdn/a.jpg", media_type="photo"),
-        MediaItem(url="https://cdn/b.jpg", media_type="photo"),
+        MediaItem(url="https://cdn/b", media_type=second_type),
     ]
     container_id = await _create_container("token", user_id, text="hi", media=media)
     assert container_id == "carousel-parent"
     assert post_n["n"] == 3
+    children = [call.request.content for call in respx.calls if call.request.method == "POST"]
+    assert b"image_url=" in children[0]
+    assert (b"video_url=" if second_type == "video" else b"image_url=") in children[1]
+    assert b"CAROUSEL" in children[2]
 
 
 @pytest.mark.asyncio

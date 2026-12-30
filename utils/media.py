@@ -46,23 +46,11 @@ def partition_photos_and_videos(
                 item.media_type,
             )
 
-    if len(photos) > max_photos:
-        logger.warning(
-            "[%s] Keeping first %d of %d image(s)",
-            log_id,
-            max_photos,
-            len(photos),
+    if len(photos) > max_photos or len(videos) > max_videos:
+        raise RuntimeError(
+            f"Post {log_id} exceeds attachment limits: "
+            f"{len(photos)}/{max_photos} photos, {len(videos)}/{max_videos} videos"
         )
-        photos = photos[:max_photos]
-
-    if len(videos) > max_videos:
-        logger.warning(
-            "[%s] Keeping first %d of %d video(s)",
-            log_id,
-            max_videos,
-            len(videos),
-        )
-        videos = videos[:max_videos]
 
     return photos, videos
 

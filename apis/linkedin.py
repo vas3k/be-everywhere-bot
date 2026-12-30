@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx
 from sqlalchemy.engine import Engine
 
+from apis.helpers import media_content_type
 from apis.types import MediaItem, OutboundPost, Post, PublishResult
 from config import LINKEDIN_APP, NETWORK_LINKEDIN
 from db.accounts import (
@@ -81,12 +82,6 @@ def _is_post_urn(urn: str) -> bool:
 
 def _is_comment_urn(urn: str) -> bool:
     return urn.startswith(_COMMENT_URN_PREFIX)
-
-
-def _image_content_type(item: MediaItem) -> str:
-    if item.media_type == "photo":
-        return "image/jpeg"
-    return "image/png"
 
 
 def _photos_only(
@@ -402,7 +397,7 @@ async def _upload_image(
         content=raw,
         headers={
             "Authorization": f"Bearer {access_token}",
-            "Content-Type": _image_content_type(item),
+            "Content-Type": media_content_type(item, raw),
         },
     )
     if upload_response.status_code not in (200, 201):
@@ -486,6 +481,7 @@ async def _create_comment(
     person_urn: str,
     text: str,
     reply_to: str,
+    images: list[tuple[str, str | None]],
 ) -> str:
     if _is_comment_urn(reply_to):
         parent_post_urn = reply_to.split("(", 1)[1].rsplit(",", 1)[0]
@@ -505,6 +501,9 @@ async def _create_comment(
         path_urn = reply_to
     else:
         raise RuntimeError(f"LinkedIn comment: unsupported reply_to URN: {reply_to}")
+
+    if images:
+        body["content"] = [{"entity": {"image": urn}} for urn, _ in images]
 
     response = await _api_request(
         client,
@@ -544,24 +543,18 @@ async def publish_outbound(
     photos = _photos_only(media, bytes_list, log_id) if media else []
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        if reply_to:
-            if photos:
-                logger.warning(
-                    "[%s] LinkedIn thread continuation: posting text only "
-                    "(comments API does not support inline images)",
-                    log_id,
-                )
-            comment_id = await _create_comment(
-                client, access_token, person_urn, text, reply_to
-            )
-            return PublishResult(post_id=comment_id, reply_ref=comment_id)
-
         uploaded: list[tuple[str, str | None]] = []
         for item, raw in photos:
             image_urn = await _upload_image(
                 client, access_token, person_urn, raw, item
             )
             uploaded.append((image_urn, item.alt_text))
+
+        if reply_to:
+            comment_id = await _create_comment(
+                client, access_token, person_urn, text, reply_to, uploaded
+            )
+            return PublishResult(post_id=comment_id, reply_ref=comment_id)
 
         post_id = await _create_post(
             client, access_token, person_urn, text, uploaded

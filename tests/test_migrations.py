@@ -60,7 +60,7 @@ def test_upgrade_preserves_existing_accounts_credentials_and_sync_history(tmp_pa
             rows = connection.execute(select(table)).all()
             if table is schema_migrations:
                 assert before[table.name][0] in rows
-                assert {row.version for row in rows} == {"001_mesh_accounts", "002_durable_sync", "003_projects", "004_account_roles", "005_removed_accounts", "006_ai_summary"}
+                assert {row.version for row in rows} == {"001_mesh_accounts", "002_durable_sync", "003_projects", "004_account_roles", "005_removed_accounts", "006_ai_summary", "007_publish_forbidden"}
             else:
                 assert rows == before[table.name]
         assert set(connection.execute(select(accounts.c.project_id)).scalars()) == {1}
@@ -82,7 +82,7 @@ def test_fresh_database_has_same_schema_and_migrations_are_repeatable(tmp_path):
     }
     with engine.connect() as connection:
         assert set(connection.execute(select(schema_migrations.c.version)).scalars()) == {
-            "001_mesh_accounts", "002_durable_sync", "003_projects", "004_account_roles", "005_removed_accounts", "006_ai_summary",
+            "001_mesh_accounts", "002_durable_sync", "003_projects", "004_account_roles", "005_removed_accounts", "006_ai_summary", "007_publish_forbidden",
         }
     engine.dispose()
 

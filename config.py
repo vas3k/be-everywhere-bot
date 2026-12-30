@@ -113,7 +113,7 @@ INSTAGRAM_APP = InstagramAppConfig()
 LINKEDIN_APP = LinkedInAppConfig()
 
 TELEGRAM_LIMITS = NetworkLimits(
-    max_text=4096, max_caption=1024, max_media_group=4, separate_thread_text=True,
+    max_text=4096, max_caption=1024, max_media_group=10, separate_thread_text=True,
 )
 MASTODON_LIMITS = NetworkLimits(
     max_text=500, max_caption=500, max_media_group=4, allows_mixed_media=False,
@@ -123,7 +123,7 @@ MASTODON_LIMITS = NetworkLimits(
 TWITTER_LIMITS = NetworkLimits(max_text=280, max_caption=280, max_media_group=4)
 
 THREADS_LIMITS = NetworkLimits(
-    max_text=500, max_caption=500, max_media_group=20, allows_mixed_media=False
+    max_text=500, max_caption=500, max_media_group=20
 )
 BLUESKY_LIMITS = NetworkLimits(
     max_text=300, max_caption=300, max_media_group=4, allows_mixed_media=False,

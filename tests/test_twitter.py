@@ -106,11 +106,11 @@ def test_tweet_to_post_thread_fields():
 
 
 def test_twitter_media_type_mapping():
-    assert _twitter_media_type(MediaItem(url="x", media_type="photo")) == (
+    assert _twitter_media_type(MediaItem(url="x", media_type="photo"), b"data") == (
         "image/jpeg",
         "tweet_image",
     )
-    assert _twitter_media_type(MediaItem(url="x", media_type="animated_gif")) == (
+    assert _twitter_media_type(MediaItem(url="x", media_type="animated_gif"), b"data") == (
         "video/mp4",
         "tweet_gif",
     )

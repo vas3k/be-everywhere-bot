@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 from sqlalchemy.engine import Engine
 
+from apis.helpers import media_content_type
 from apis.types import MediaItem, OutboundPost, Post, PublishResult
 from utils.media import ensure_not_mixed, partition_photos_and_videos
 from utils.posts import sort_chronologically
@@ -164,15 +165,6 @@ def _media_filename(item: MediaItem, index: int) -> str:
     return f"video{index}.mp4"
 
 
-def _media_content_type(item: MediaItem) -> str:
-    if item.media_type == "photo":
-        return "image/jpeg"
-    return "video/mp4"
-
-
-_MAX_IMAGES = 4
-
-
 async def _post_status(
     client: httpx.AsyncClient,
     instance_url: str,
@@ -220,15 +212,16 @@ async def _upload_media(
     if item.alt_text:
         data["description"] = item.alt_text
 
+    content_type = media_content_type(item, raw)
     response = await client.post(
         f"{instance_url}/api/v1/media",
         headers={"Authorization": f"Bearer {access_token}"},
         data=data,
         files={
             "file": (
-                f"image_{index}.png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else _media_filename(item, index),
+                f"image_{index}.png" if content_type == "image/png" else _media_filename(item, index),
                 raw,
-                "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else _media_content_type(item),
+                content_type,
             )
         },
     )
@@ -358,20 +351,8 @@ async def publish_outbound(
     bytes_list = media_bytes or []
     log_id = outbound.source_post_ids[0] if outbound.source_post_ids else "?"
 
-    if media and len(bytes_list) != len(media):
-        raise RuntimeError(
-            f"Media upload mismatch for post {log_id}: "
-            f"{len(media)} attachment(s) but {len(bytes_list)} downloaded"
-        )
-
-    photos: list[tuple[MediaItem, bytes]] = []
-    videos: list[tuple[MediaItem, bytes]] = []
-    if media and bytes_list:
-        photos, videos = partition_photos_and_videos(
-            media, bytes_list, max_photos=_MAX_IMAGES, max_videos=1, log_id=log_id
-        )
-        ensure_not_mixed(photos, videos, network="Mastodon")
-
+    photos, videos = partition_photos_and_videos(media, bytes_list, log_id=log_id)
+    ensure_not_mixed(photos, videos, network="Mastodon")
     attachments = photos or videos
 
     async with httpx.AsyncClient(timeout=120.0) as client:

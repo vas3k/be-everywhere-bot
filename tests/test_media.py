@@ -31,18 +31,16 @@ def test_partition_photos_only():
     assert videos == []
 
 
-def test_partition_caps_photos_at_four():
+def test_partition_rejects_excess_photos_without_dropping_them():
     media, raw = _items("photo", "photo", "photo", "photo", "photo")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert len(photos) == 4
-    assert videos == []
+    with pytest.raises(RuntimeError, match="exceeds attachment limits"):
+        partition_photos_and_videos(media, raw, log_id="post-1")
 
 
-def test_partition_video_only():
+def test_partition_rejects_excess_videos_without_dropping_them():
     media, raw = _items("video", "video")
-    photos, videos = partition_photos_and_videos(media, raw, log_id="post-1")
-    assert photos == []
-    assert len(videos) == 1
+    with pytest.raises(RuntimeError, match="exceeds attachment limits"):
+        partition_photos_and_videos(media, raw, log_id="post-1")
 
 
 def test_partition_mixed_keeps_both_lists_separate():

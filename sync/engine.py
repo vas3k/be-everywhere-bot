@@ -8,9 +8,12 @@ from sqlalchemy import update
 from sqlalchemy.engine import Engine
 
 from apis.registry import NETWORK_APIS
+from apis.twitter import TwitterCreditsDepleted, TwitterPublishForbidden
 from apis.types import Post
 from config import (
     NETWORK_LIMITS,
+    NETWORK_TELEGRAM,
+    NETWORK_TWITTER,
     REPLY_FILTER_NETWORKS,
     SOURCE_ONLY_NETWORKS,
     TWITTER_FETCH_MAX_PAGES,
@@ -18,7 +21,7 @@ from config import (
 from db.accounts import Account, account_display_name, get_account, get_all_credentials, list_accounts
 from db.helpers import validate_account_role
 from db.projects import get_project, list_projects
-from db.schema import projects
+from db.schema import projects, sync_batches
 from db.deliveries import (
     Delivery, complete_delivery, create_delivery, load_deliveries, record_delivery_part,
 )
@@ -45,6 +48,7 @@ async def sync_account(
     post_delay_seconds: float = 0,
     errors: list[str] | None = None,
     dry_run: bool = False,
+    paused_publishers: set[str] | None = None,
 ) -> int:
     source = get_account(engine, source.id)
     if source is None or source.sync_role == "destination_only":
@@ -60,6 +64,9 @@ async def sync_account(
     if min_age_minutes is None:
         min_age_minutes = project.min_age_minutes
     errors = errors if errors is not None else []
+
+    if paused_publishers is None:
+        paused_publishers = set()
 
     destinations = [
         account for account in all_accounts
@@ -89,6 +96,10 @@ async def sync_account(
             with engine.begin() as connection:
                 save_posts(connection, source.id, fetched)
             set_last_synced_at(engine, source.id, started_at)
+        except TwitterCreditsDepleted as exc:
+            paused_publishers.add(NETWORK_TWITTER)
+            errors.append(f"fetch:{source.id}")
+            logger.error("[%s] %s. X publishing paused until next sync", source_name, exc)
         except Exception:
             errors.append(f"fetch:{source.id}")
             logger.exception("[%s] Fetch failed; processing saved posts", source_name)
@@ -148,31 +159,40 @@ async def sync_account(
     for conversation_id, thread in conversations.items():
         for dest in destinations:
             delivery = pending.get((conversation_id, dest.id))
-            if delivery is not None and any(
-                post_id in mirrored
-                for outbound in delivery.outbounds for post_id in outbound.source_post_ids
-            ):
-                errors.append(f"mirrored-delivery:{source.id}:{dest.id}")
-                logger.error(
-                    "[%s -> %s] Blocked saved delivery containing bot-created source posts; manual review required",
-                    source_name, account_display_name(dest, engine),
-                )
-                continue
-            if delivery is not None and source.network == "threads":
+            if delivery is not None:
+                if delivery.publish_forbidden:
+                    errors.append(f"forbidden:{source.id}:{dest.id}")
+                    logger.warning(
+                        "[%s -> %s] Thread %s paused after HTTP 403. Reauthorize this X destination to retry",
+                        source_name, account_display_name(dest, engine), conversation_id,
+                    )
+                    continue
+                if dest.network in paused_publishers:
+                    errors.append(f"paused:{source.id}:{dest.id}")
+                    continue
+
                 source_ids = {
                     post_id for outbound in delivery.outbounds for post_id in outbound.source_post_ids
                 }
-                if not source_ids or not source_ids.issubset(eligible_ids):
+                if not source_ids.isdisjoint(mirrored):
+                    errors.append(f"mirrored-delivery:{source.id}:{dest.id}")
+                    logger.error(
+                        "[%s -> %s] Blocked saved delivery containing bot-created source posts; manual review required",
+                        source_name, account_display_name(dest, engine),
+                    )
+                    continue
+                if source.network == "threads" and (not source_ids or not source_ids <= eligible_ids):
                     errors.append(f"unverified-delivery:{source.id}:{dest.id}")
                     logger.error(
                         "[%s -> %s] Blocked saved Threads delivery without an eligible original thread; manual review required",
                         source_name, account_display_name(dest, engine),
                     )
                     continue
+
             try:
                 if delivery is None:
                     cutoff = publish_after.get(dest.id)
-                    if cutoff and thread and min(post.created_at for post in thread) < cutoff:
+                    if cutoff and thread and thread[0].created_at < cutoff:
                         continue
                     batch = collect_ready_batch(
                         thread,
@@ -182,6 +202,9 @@ async def sync_account(
                     )
                     if not batch:
                         continue
+                    if dest.network in paused_publishers:
+                        errors.append(f"paused:{source.id}:{dest.id}")
+                        continue
 
                     # URL expansion must not mutate shared source content or the inbox.
                     batch = [replace(post) for post in batch]
@@ -190,10 +213,11 @@ async def sync_account(
                     limits = NETWORK_LIMITS[dest.network]
                     if dest.ai_summary:
                         await summarize_posts(batch, dest.network, dry_run=dry_run)
-                    outbounds = (
-                        NETWORK_APIS["instagram"].build_outbounds(batch, limits)
-                        if source.network == "instagram" else build_outbound_posts(batch, limits)
-                    )
+                    if source.network == "instagram":
+                        outbounds = api.build_outbounds(batch, limits)
+                    else:
+                        album = source.network == NETWORK_TELEGRAM
+                        outbounds = build_outbound_posts(batch, limits, album=album)
                     if not outbounds:
                         continue
 
@@ -243,6 +267,22 @@ async def sync_account(
                 for outbound, dest_id in zip(delivery.outbounds, delivery.dest_ids):
                     for post_id in outbound.source_post_ids:
                         mappings[post_id, dest.id] = dest_id
+            except TwitterCreditsDepleted as exc:
+                paused_publishers.add(NETWORK_TWITTER)
+                errors.append(f"delivery:{source.id}:{dest.id}")
+                logger.error("[%s] %s. X publishing paused until next sync", account_display_name(dest, engine), exc)
+            except TwitterPublishForbidden as exc:
+                with engine.begin() as connection:
+                    connection.execute(update(sync_batches).where(
+                        sync_batches.c.source_account_id == source.id,
+                        sync_batches.c.dest_account_id == dest.id,
+                        sync_batches.c.conversation_id == conversation_id,
+                    ).values(publish_forbidden=True))
+                errors.append(f"forbidden:{source.id}:{dest.id}")
+                logger.error(
+                    "[%s -> %s] Thread %s paused until X reauthorization: %s",
+                    source_name, account_display_name(dest, engine), conversation_id, exc,
+                )
             except Exception:
                 errors.append(f"delivery:{source.id}:{dest.id}")
                 logger.exception(
@@ -258,7 +298,13 @@ async def sync_account(
     for conversation_id, thread in conversations.items():
         if not thread or any(post.created_at >= fetch_since for post in thread):
             continue
-        if all((post.id, dest.id) in mappings or (dest.id in publish_after and min(item.created_at for item in thread) < publish_after[dest.id]) for post in thread for dest in destinations):
+        first_post_at = thread[0].created_at
+        if all(
+            (post.id, dest.id) in mappings
+            for dest in destinations
+            if dest.id not in publish_after or first_post_at >= publish_after[dest.id]
+            for post in thread
+        ):
             discard.extend(post.id for post in thread)
     if not dry_run:
         discard_posts(engine, source.id, discard)
@@ -280,6 +326,7 @@ async def run_sync(
         project_id = account.project_id
     selected = [get_project(engine, project_id)] if project_id is not None else list_projects(engine)
     total = 0
+    paused_publishers: set[str] = set()
     for project in selected:
         if not project.enabled:
             continue
@@ -314,7 +361,7 @@ async def run_sync(
                     engine, source, accounts, since=since,
                     enforce_min_age=enforce_min_age and since is None,
                     post_delay_seconds=project.backfill_delay_seconds if since else 0,
-                    errors=errors, dry_run=dry_run,
+                    errors=errors, dry_run=dry_run, paused_publishers=paused_publishers,
                 )
             except Exception:
                 errors.append(f"source:{source.id}")

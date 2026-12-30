@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 
 from utils.http_utils import format_api_error, parse_error_detail, twitter_api_error_extra
 from utils.text_utils import strip_trailing_patterns
+from apis.helpers import media_content_type
 from apis.types import MediaItem, OutboundPost, Post, PublishResult
 from utils.posts import sort_chronologically
 from config import NETWORK_TWITTER, TWITTER_APP, TWITTER_FETCH_PAGE_SIZE
@@ -26,8 +27,7 @@ AUTH_HELP = """\
 Configure X (Twitter) account for mesh sync.
 
 You will be asked for:
-  1. Bearer Token — from https://developer.x.com/en/portal/dashboard
-       → your Project → App → "Keys and tokens" tab → Bearer Token → Generate / Regenerate
+  1. OAuth 2.0 user access token for publishing, or an app-only bearer token for reading
   2. Username — your @handle without the @ (e.g. "vas3k")
 
 Credentials are stored per account label in the local SQLite database.
@@ -202,6 +202,28 @@ async def ensure_session(engine: Engine, account_id: int) -> dict[str, str]:
     return {**creds, **renewed}
 
 
+class TwitterCreditsDepleted(RuntimeError):
+    pass
+
+
+class TwitterPublishForbidden(RuntimeError):
+    pass
+
+
+def check_twitter_response(response: httpx.Response) -> None:
+    if response.is_success:
+        return
+
+    message = format_api_error(
+        "X", response.status_code, parse_error_detail(response), extra=twitter_api_error_extra,
+    )
+    if response.status_code == 402:
+        raise TwitterCreditsDepleted(message)
+    if response.status_code == 403 and response.request.method == "POST":
+        raise TwitterPublishForbidden(f"HTTP 403 on {response.request.url.path}")
+    raise RuntimeError(message)
+
+
 async def _api_get(
     bearer_token: str,
     path: str,
@@ -211,34 +233,7 @@ async def _api_get(
     headers = {"Authorization": f"Bearer {bearer_token}"}
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.get(url, headers=headers, params=params)
-        if not response.is_success:
-            detail = parse_error_detail(response)
-            raise RuntimeError(
-                format_api_error(
-                    "X",
-                    response.status_code,
-                    detail,
-                    extra=twitter_api_error_extra,
-                )
-            )
-        return response.json()
-
-
-async def _api_post(bearer_token: str, path: str, json_body: dict[str, Any]) -> dict[str, Any]:
-    url = f"{TWITTER_APP.api_base_url}{path}"
-    headers = {"Authorization": f"Bearer {bearer_token}"}
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        response = await client.post(url, headers=headers, json=json_body)
-        if not response.is_success:
-            detail = parse_error_detail(response)
-            raise RuntimeError(
-                format_api_error(
-                    "X",
-                    response.status_code,
-                    detail,
-                    extra=twitter_api_error_extra,
-                )
-            )
+        check_twitter_response(response)
         return response.json()
 
 
@@ -255,9 +250,9 @@ async def _lookup_user(bearer_token: str, username: str) -> dict[str, Any]:
     return user
 
 
-def _twitter_media_type(item: MediaItem) -> tuple[str, str]:
+def _twitter_media_type(item: MediaItem, raw: bytes) -> tuple[str, str]:
     if item.media_type == "photo":
-        return "image/jpeg", "tweet_image"
+        return media_content_type(item, raw), "tweet_image"
     if item.media_type == "animated_gif":
         return "video/mp4", "tweet_gif"
     return "video/mp4", "tweet_video"
@@ -269,18 +264,16 @@ async def _upload_media(
     raw: bytes,
     item: MediaItem,
 ) -> str:
-    content_type, category = _twitter_media_type(item)
+    content_type, category = _twitter_media_type(item, raw)
     headers = {"Authorization": f"Bearer {bearer_token}"}
 
     if item.media_type == "photo":
-        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
-            content_type = "image/png"
         response = await client.post(
             f"{TWITTER_APP.api_base_url}/media/upload", headers=headers,
-            data={"media_category": "tweet_image", "media_type": content_type},
+            data={"media_category": category, "media_type": content_type},
             files={"media": ("preview.png" if content_type == "image/png" else "preview.jpg", raw, content_type)},
         )
-        response.raise_for_status()
+        check_twitter_response(response)
         return str(response.json()["data"]["id"])
 
     init = await client.post(
@@ -293,7 +286,7 @@ async def _upload_media(
             "media_category": category,
         },
     )
-    init.raise_for_status()
+    check_twitter_response(init)
     media_id = init.json()["media_id_string"]
 
     append = await client.post(
@@ -306,14 +299,14 @@ async def _upload_media(
             "media_data": base64.b64encode(raw).decode("ascii"),
         },
     )
-    append.raise_for_status()
+    check_twitter_response(append)
 
     finalize = await client.post(
         MEDIA_UPLOAD_URL,
         headers=headers,
         data={"command": "FINALIZE", "media_id": media_id},
     )
-    finalize.raise_for_status()
+    check_twitter_response(finalize)
     return str(media_id)
 
 
@@ -437,6 +430,8 @@ async def publish_outbound(
     text = outbound.text or ""
     media = outbound.media
     bytes_list = media_bytes or []
+    if len(media) != len(bytes_list):
+        raise RuntimeError("X media upload mismatch: missing or unexpected attachment data")
 
     async with httpx.AsyncClient(timeout=120.0) as client:
         media_ids: list[str] = []
@@ -449,9 +444,14 @@ async def publish_outbound(
         if reply_to:
             payload["reply"] = {"in_reply_to_tweet_id": reply_to}
 
-        data = await _api_post(bearer_token, "/tweets", payload)
-        tweet_id = data.get("data", {}).get("id")
+        response = await client.post(
+            f"{TWITTER_APP.api_base_url}/tweets",
+            headers={"Authorization": f"Bearer {bearer_token}"},
+            json=payload,
+        )
+        check_twitter_response(response)
+        tweet_id = response.json().get("data", {}).get("id")
         if not tweet_id:
-            raise RuntimeError(f"X post tweet: missing id in response: {data}")
+            raise RuntimeError("X post tweet: missing id in response")
         post_id = str(tweet_id)
         return PublishResult(post_id=post_id, reply_ref=post_id)
