@@ -317,6 +317,9 @@ async def test_authentication_updates_only_selected_project(engine, auth_case):
     assert get_all_credentials(engine, default.id) == {"untouched": "default-secret"}
 
 
-async def test_adapter_authentication_persists_requested_role(engine, auth_case):
+async def test_adapter_authentication_persists_requested_role(engine, auth_case, http_mock):
+    if auth_case.network == "twitter":
+        http_mock.get("https://api.x.com/2/users/by/username/alice").respond(200, json=auth_case.payload)
+
     account = await auth_case.module.authenticate(engine, label="personal", sync_role="source_only")
     assert get_account(engine, account.id).sync_role == "source_only"
