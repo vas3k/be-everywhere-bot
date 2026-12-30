@@ -16,6 +16,7 @@ from utils.posts import sort_chronologically
 from config import NETWORK_TWITTER, TWITTER_APP, TWITTER_FETCH_PAGE_SIZE
 from db.accounts import (
     Account,
+    find_account,
     save_account,
     get_all_credentials,
     set_credentials,
@@ -237,19 +238,6 @@ async def _api_get(
         return response.json()
 
 
-async def _lookup_user(bearer_token: str, username: str) -> dict[str, Any]:
-    username = username.lstrip("@")
-    data = await _api_get(
-        bearer_token,
-        f"/users/by/username/{username}",
-        params={"user.fields": "username"},
-    )
-    user = data.get("data")
-    if not user:
-        raise RuntimeError(f"User @{username} not found")
-    return user
-
-
 def _twitter_media_type(item: MediaItem, raw: bytes) -> tuple[str, str]:
     if item.media_type == "photo":
         return media_content_type(item, raw), "tweet_image"
@@ -320,7 +308,18 @@ async def authenticate(engine: Engine, label: str = "default", *, project_id: in
     if not bearer_token or not username:
         raise RuntimeError("Bearer token and username are required.")
 
-    user = await _lookup_user(bearer_token, username)
+    existing = find_account(engine, NETWORK_TWITTER, label, project_id=project_id)
+    if sync_role is None and existing:
+        sync_role = existing.sync_role
+
+    path = f"/users/by/username/{username}" if sync_role == "source_only" else "/users/me"
+    profile = await _api_get(bearer_token, path)
+    user = profile.get("data")
+    if not user or user["username"].casefold() != username.casefold():
+        raise ValueError("X token does not match the selected username.")
+    if existing and existing.remote_id != str(user["id"]) and get_all_credentials(engine, existing.id).get("refresh_token"):
+        raise ValueError("Use a separate label for another X account with its own OAuth credentials.")
+
     creds = {
         "bearer_token": bearer_token,
         "user_id": str(user["id"]),

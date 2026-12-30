@@ -96,7 +96,7 @@ INSTAGRAM_TOKEN = MetaTokenConfig(
     ),
 )
 
-# Facebook has no refresh endpoint: re-exchanging a long-lived token extends it.
+# Facebook can issue a replacement token with the original expiration date.
 _FACEBOOK_GRANT = TokenGrant(
     url=f"{INSTAGRAM_APP.facebook_graph_url}/oauth/access_token",
     grant_type="fb_exchange_token",
@@ -288,6 +288,10 @@ async def ensure_fresh_token(
 
     try:
         renewed = await refresh_long_lived(config, access_token, creds)
+        if renewed.expires_at is None and config is not FACEBOOK_TOKEN:
+            raise TokenRenewalError("Missing expiry in token refresh response")
+        if expires_at and renewed.expires_at and renewed.expires_at <= expires_at + timedelta(minutes=1):
+            raise TokenRenewalError("Token lifetime was not extended. Reconnect before expiry.")
     except TokenRenewalError as exc:
         set_credential(engine, account_id, KEY_ATTEMPTED_AT, now.isoformat())
         remaining = (

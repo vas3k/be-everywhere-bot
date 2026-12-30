@@ -130,7 +130,7 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 1. Sign in at the [X Developer Portal](https://developer.x.com/en/portal/dashboard).
 2. Create a **Project** and an **App** (or open an existing app).
 3. Open the app → **Keys and tokens** tab.
-4. For publishing, obtain an OAuth 2.0 user access token for the intended account. For read-only access, copy the app-only bearer token and configure the connection as `source_only`.
+4. For publishing, use an OAuth 2.0 user token for the intended account with `users.read`, `tweet.read`, `tweet.write` and `media`. Request `offline.access` for a refresh token. Pasting an access token alone does not configure automatic renewal. For read-only access, copy the app-only bearer token and configure the connection as `source_only`.
 5. Note your X username without `@` (e.g. `vas3k`).
 6. Run `uv run python main.py --auth=twitter --label=main` and paste the token and username when prompted.
 
@@ -274,7 +274,7 @@ Use `--label` to connect multiple accounts on the same network (e.g. personal an
 5. Copy the access token. Optionally copy the **App secret** from **App settings** → **Basic**.
 6. Run `uv run python main.py --auth=instagram --label=main` and paste the token (App Secret and username are optional).
 
-**Notes:** Instagram is **read-only** in mesh sync — feed posts and active **stories** (24 h window) flow out to other networks, never in. Media URLs expire; the bot downloads media at publish time. Accounts connected through **Facebook login** are also asked for the **Facebook App ID**, which Meta requires to renew that flavour of token. See [Meta access tokens](#meta-access-tokens).
+**Notes:** Instagram is **read-only** in mesh sync — feed posts and active **stories** (24 h window) flow out to other networks, never in. Media URLs expire; the bot downloads media at publish time. Prefer **Instagram Login** for automatic renewal. Facebook Login uses the Facebook Graph API and may require signing in again even after a successful token exchange. See [Meta access tokens](#meta-access-tokens).
 
 ---
 

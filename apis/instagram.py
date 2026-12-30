@@ -46,7 +46,7 @@ Requires an Instagram Business or Creator account. Posts and active stories
 (24 h window) are republished to your other networks. Instagram is never
 used as a destination.
 
-Tokens are long-lived (60 days) and renewed automatically before they expire.
+Use Instagram Login for automatic renewal. Facebook Login can require a new login.
 
 Note: Instagram media URLs expire — the bot downloads media at publish time.
 """
@@ -326,6 +326,7 @@ async def authenticate(engine: Engine, label: str = "default", *, project_id: in
 
 
 async def _fetch_paged(
+    base_url: str,
     access_token: str,
     user_id: str,
     endpoint: str,
@@ -346,12 +347,7 @@ async def _fetch_paged(
         if after:
             page_params["after"] = after
 
-        data = await _api_get(
-            INSTAGRAM_APP.api_base_url,
-            access_token,
-            f"{user_id}/{endpoint}",
-            page_params,
-        )
+        data = await _api_get(base_url, access_token, f"{user_id}/{endpoint}", page_params)
         batch = data.get("data") or []
         reached_since = False
 
@@ -386,7 +382,12 @@ async def fetch_posts(
     access_token = creds["access_token"]
     user_id = creds["user_id"]
 
+    base_url = INSTAGRAM_APP.api_base_url
+    if creds.get("token_kind") == TOKEN_KIND_FACEBOOK:
+        base_url = INSTAGRAM_APP.facebook_graph_url
+
     feed_items = await _fetch_paged(
+        base_url,
         access_token,
         user_id,
         "media",
@@ -395,6 +396,7 @@ async def fetch_posts(
         max_pages=max_pages,
     )
     story_items = await _fetch_paged(
+        base_url,
         access_token,
         user_id,
         "stories",

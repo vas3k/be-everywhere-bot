@@ -24,7 +24,7 @@ def auth_case(request, monkeypatch, http_mock):
     cases = {
         "twitter": {
             "inputs": ["token", "@alice"],
-            "url": "https://api.x.com/2/users/by/username/alice",
+            "url": "https://api.x.com/2/users/me",
             "payload": {"data": {"id": "remote-1", "username": "alice"}},
             "credentials": {"bearer_token": "token", "user_id": "remote-1", "username": "alice"},
             "remote_id": "remote-1",
